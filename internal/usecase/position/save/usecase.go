@@ -23,10 +23,11 @@ type UseCase struct {
 	metrics    metrics
 	clock      clock
 	queue      queue
+	updates    positionUpdates
 }
 
-func New(repository positionRepository, txManager txManager, metrics metrics, clock clock, queue queue) *UseCase {
-	return &UseCase{repository: repository, txManager: txManager, metrics: metrics, clock: clock, queue: queue}
+func New(repository positionRepository, txManager txManager, metrics metrics, clock clock, queue queue, updates positionUpdates) *UseCase {
+	return &UseCase{repository: repository, txManager: txManager, metrics: metrics, clock: clock, queue: queue, updates: updates}
 }
 
 func (u *UseCase) Execute(ctx context.Context, input Input) (domaintrip.Position, error) {
@@ -56,5 +57,6 @@ func (u *UseCase) Execute(ctx context.Context, input Input) (domaintrip.Position
 
 	u.queue.Cancel(entity.TripID)
 	u.metrics.PositionSaved(ctx)
+	u.updates.PositionSaved(entity)
 	return entity, nil
 }

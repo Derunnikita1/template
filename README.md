@@ -36,6 +36,7 @@ make test-integration
 | `FinishTrip` | `POST /api/v1/trips/{tripId}/finish` |
 | `AddPosition` | `POST /api/v1/trips/{tripId}/positions` |
 | `ListPositions` | `GET /api/v1/trips/{tripId}/positions` |
+| `WatchTripPositions` | Поток новых координат по gRPC |
 
 `ListPositions` в gRPC допускает необязательный включительный интервал `from`–`to` и `limit`. Нулевой лимит возвращает весь подходящий маршрут, отсортированный по `recorded_at, id`.
 
@@ -44,6 +45,14 @@ grpcurl -plaintext localhost:9091 list
 grpcurl -plaintext -d '{"service":"tripgo.trip.v1.TripService"}' localhost:9091 grpc.health.v1.Health/Check
 grpcurl -plaintext -d '{"trip_id":"<UUID>"}' localhost:9091 tripgo.trip.v1.TripService/GetTrip
 ```
+
+### Потоковая подписка на координаты
+
+```bash
+grpcurl -plaintext -d '{"trip_id":"<UUID>"}' localhost:9091 tripgo.trip.v1.TripService/WatchTripPositions
+```
+
+Открой поток для активной поездки. Новые координаты, сохранённые через HTTP или gRPC, приходят после коммита. У каждого подписчика свой буфер, `POSITION_STREAM_BUFFER` по умолчанию равен 32. При переполнении поток этого подписчика завершается с `RESOURCE_EXHAUSTED`. Другие подписчики продолжают получать точки. Поток закрывается при завершении поездки, отключении клиента или остановке сервиса.
 
 | Доменная ошибка | gRPC | HTTP |
 |---|---|---|

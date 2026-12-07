@@ -22,6 +22,7 @@ import (
 	grpcfinish "github.com/Derunnikita1/template/internal/grpc/trip/finish"
 	grpcget "github.com/Derunnikita1/template/internal/grpc/trip/get"
 	grpclist "github.com/Derunnikita1/template/internal/grpc/trip/listpositions"
+	watchhandler "github.com/Derunnikita1/template/internal/grpc/trip/watchpositions"
 	positionlisthandler "github.com/Derunnikita1/template/internal/http/position/list"
 	positionsavehandler "github.com/Derunnikita1/template/internal/http/position/save"
 	"github.com/Derunnikita1/template/internal/http/server"
@@ -35,6 +36,7 @@ import (
 	triprepository "github.com/Derunnikita1/template/internal/repository/trip"
 	positionlistuc "github.com/Derunnikita1/template/internal/usecase/position/list"
 	positionsaveuc "github.com/Derunnikita1/template/internal/usecase/position/save"
+	"github.com/Derunnikita1/template/internal/usecase/position/watch"
 	createuc "github.com/Derunnikita1/template/internal/usecase/trip/create"
 	finishuc "github.com/Derunnikita1/template/internal/usecase/trip/finish"
 	getuc "github.com/Derunnikita1/template/internal/usecase/trip/get"
@@ -44,6 +46,7 @@ import (
 const serviceVersion = "4.0.0"
 
 type App struct {
+	positionHub     *watch.Hub
 	grpcServer      *grpc.Server
 	grpcHealth      *health.Server
 	grpcAddr        string
@@ -152,11 +155,12 @@ func New(ctx context.Context, cfg config.Config) (_ *App, startupErr error) {
 			publisher.Close()
 		}
 	}()
-	events := kafka.NewEvents(publisher, brokerMetrics, cfg.TripEventsTopic, telemetryProvider.Logger)
+	hub := watch.NewHub(cfg.PositionStreamBuffer)
+	events := completionEvents{hub: hub, events: kafka.NewEvents(publisher, brokerMetrics, cfg.TripEventsTopic, telemetryProvider.Logger)}
 	createUseCase := createuc.New(repository, repository, txManager, telemetryProvider.Metrics, clock, ids, telemetryProvider.Logger)
 	getUseCase := getuc.New(repository)
 	finishUseCase := finishuc.New(repository, repository, txManager, telemetryProvider.Metrics, clock, telemetryProvider.Logger, events)
-	positionSaveUseCase := positionsaveuc.New(repository, txManager, telemetryProvider.Metrics, clock, positionWorkers)
+	positionSaveUseCase := positionsaveuc.New(repository, txManager, telemetryProvider.Metrics, clock, positionWorkers, hub)
 	positionListUseCase := positionlistuc.New(repository)
 
 	handler := server.NewHandler(
@@ -179,10 +183,12 @@ func New(ctx context.Context, cfg config.Config) (_ *App, startupErr error) {
 	grpcServer, grpcHealth := newGRPC(&grpctrip.Service{
 		Creator: grpccreate.New(createUseCase), Getter: grpcget.New(getUseCase), Finisher: grpcfinish.New(finishUseCase),
 		PositionAdder: grpcadd.New(positionSaveUseCase), PositionLister: grpclist.New(positionListUseCase),
+		PositionWatcher: watchhandler.New(watch.New(hub, getUseCase, cfg.DatabaseQueryTimeout)),
 	}, telemetryProvider, brokerMetrics)
 
 	return &App{
-		grpcServer: grpcServer, grpcHealth: grpcHealth, grpcAddr: cfg.GRPCAddr,
+		positionHub: hub,
+		grpcServer:  grpcServer, grpcHealth: grpcHealth, grpcAddr: cfg.GRPCAddr,
 		consumer: consumer, publisher: publisher,
 		server: &http.Server{
 			Addr:              cfg.HTTPAddr,

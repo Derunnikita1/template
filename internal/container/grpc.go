@@ -16,12 +16,13 @@ import (
 )
 
 func newGRPC(service *grpctrip.Service, provider *telemetry.Provider, metrics *telemetry.MessagingRPC) (*grpc.Server, *health.Server) {
-	server := grpc.NewServer(grpc.ChainUnaryInterceptor(
+	interceptors := []grpc.UnaryServerInterceptor{
 		middleware.Tracing(provider.Tracer.Tracer("trip-service/grpc")),
 		middleware.Logging(provider.Logger),
 		middleware.Metrics(metrics),
 		middleware.Recover(provider.Logger),
-	))
+	}
+	server := grpc.NewServer(grpc.ChainUnaryInterceptor(interceptors...), grpc.StreamInterceptor(middleware.Stream(interceptors...)))
 	tripv1.RegisterTripServiceServer(server, service)
 	healthServer := health.NewServer()
 	healthServer.SetServingStatus(tripv1.TripService_ServiceDesc.ServiceName, healthv1.HealthCheckResponse_SERVING)
@@ -32,6 +33,7 @@ func newGRPC(service *grpctrip.Service, provider *telemetry.Provider, metrics *t
 
 func (a *App) shutdownGRPC(ctx context.Context) error {
 	a.grpcHealth.Shutdown()
+	a.positionHub.Close()
 	stopped := make(chan struct{})
 	go func() {
 		a.grpcServer.GracefulStop()

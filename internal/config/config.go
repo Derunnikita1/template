@@ -34,6 +34,7 @@ type Config struct {
 	PositionQueueSize       int
 	PushGRPCAddr            string
 	GRPCAddr                string
+	PositionStreamBuffer    int
 	BrokerBrokers           []string
 	BrokerTimeout           time.Duration
 	TripEventsTopic         string
@@ -234,6 +235,9 @@ func loadMessaging(cfg *Config) error {
 		cfg.BrokerBrokers = append(cfg.BrokerBrokers, broker)
 	}
 	cfg.GRPCAddr = defaultEnv("GRPC_ADDR", ":9091")
+	if cfg.PositionStreamBuffer, err = optionalInt("POSITION_STREAM_BUFFER", 32); err != nil {
+		return err
+	}
 	cfg.TripEventsTopic = defaultEnv("TRIP_EVENTS_TOPIC", "trip.events.v1")
 	cfg.TripCommandsTopic = defaultEnv("TRIP_COMMANDS_TOPIC", "trip.commands.v1")
 	cfg.TripCommandsDLQTopic = defaultEnv("TRIP_COMMANDS_DLQ_TOPIC", "trip.commands.v1.dlq")

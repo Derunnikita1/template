@@ -11,11 +11,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/exaring/otelpgx"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/twmb/franz-go/pkg/kadm"
 	"github.com/twmb/franz-go/pkg/kgo"
-	"go.opentelemetry.io/otel/trace/noop"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/Derunnikita1/template/internal/consumer/tripcommands"
 	"github.com/Derunnikita1/template/internal/infra/kafka"
@@ -47,7 +50,15 @@ func TestKafkaCommandCreatesOneTripAndSkipsPoisonRecord(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
-	pool, err := pgxpool.New(ctx, databaseURL)
+	spans := tracetest.NewSpanRecorder()
+	provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(spans))
+	tracer := provider.Tracer("test")
+	poolConfig, err := pgxpool.ParseConfig(databaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	poolConfig.ConnConfig.Tracer = otelpgx.NewTracer(otelpgx.WithTracerProvider(provider))
+	pool, err := pgxpool.NewWithConfig(ctx, poolConfig)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +97,6 @@ func TestKafkaCommandCreatesOneTripAndSkipsPoisonRecord(t *testing.T) {
 	results := make(chan string, 8)
 	metrics := recorder{results: results}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	tracer := noop.NewTracerProvider().Tracer("test")
 	repo := repository.New(pool)
 	createTrip := create.New(repo, repo, transaction.NewManager(pool), metrics, clock{}, ids{}, log)
 	command := create.NewCommand(createTrip, repo, 3*time.Second)
@@ -106,9 +116,14 @@ func TestKafkaCommandCreatesOneTripAndSkipsPoisonRecord(t *testing.T) {
 	t.Cleanup(func() { stop(); <-done })
 
 	userID := uuid.New()
+	traceIDs := make([]trace.TraceID, 0, 3)
 	for _, value := range [][]byte{[]byte("{broken"), commandJSON(commandID, userID, driverID), commandJSON(commandID, userID, driverID)} {
 		record := &kgo.Record{Topic: topic, Key: []byte(driverID.String()), Value: value}
-		if err := brokerClient.ProduceSync(ctx, record).FirstErr(); err != nil {
+		publishCtx, parent := tracer.Start(ctx, "submit command")
+		traceIDs = append(traceIDs, parent.SpanContext().TraceID())
+		err := publisher.Publish(publishCtx, record)
+		parent.End()
+		if err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -124,6 +139,7 @@ func TestKafkaCommandCreatesOneTripAndSkipsPoisonRecord(t *testing.T) {
 	}
 	stop()
 	<-done
+	assertTraceChain(t, spans.Ended(), traceIDs[1])
 	offsets, err := admin.FetchOffsets(ctx, group)
 	if err != nil {
 		t.Fatal(err)
@@ -140,4 +156,30 @@ func TestKafkaCommandCreatesOneTripAndSkipsPoisonRecord(t *testing.T) {
 	if err := pool.QueryRow(ctx, "SELECT trip_id FROM processed_commands WHERE command_id = $1", commandID).Scan(&recordedID); err != nil || recordedID == uuid.Nil {
 		t.Fatalf("command receipt = %v, err = %v", recordedID, err)
 	}
+}
+
+func assertTraceChain(t *testing.T, spans []sdktrace.ReadOnlySpan, id trace.TraceID) {
+	t.Helper()
+	var publish, consume sdktrace.ReadOnlySpan
+	for _, span := range spans {
+		if span.SpanContext().TraceID() != id {
+			continue
+		}
+		switch span.SpanKind() {
+		case trace.SpanKindProducer:
+			publish = span
+		case trace.SpanKindConsumer:
+			consume = span
+		}
+	}
+	if publish == nil || consume == nil || consume.Parent().SpanID() != publish.SpanContext().SpanID() {
+		t.Fatal("consume is not a child of publish")
+	}
+	for _, span := range spans {
+		if span.SpanContext().TraceID() == id && span.Parent().SpanID() == consume.SpanContext().SpanID() &&
+			strings.Contains(span.Name(), "INSERT") {
+			return
+		}
+	}
+	t.Fatal("no PostgreSQL INSERT under consume")
 }

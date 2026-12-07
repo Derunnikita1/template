@@ -20,6 +20,7 @@ func TestExecuteSavesPositionAndCancelsQueue(t *testing.T) {
 	metrics := NewMockmetrics(ctrl)
 	clock := NewMockclock(ctrl)
 	queue := NewMockqueue(ctrl)
+	updates := NewMockpositionUpdates(ctrl)
 	now := time.Date(2026, time.November, 20, 12, 0, 0, 0, time.UTC)
 	tripID := uuid.New()
 	clock.EXPECT().Now().Return(now)
@@ -35,8 +36,11 @@ func TestExecuteSavesPositionAndCancelsQueue(t *testing.T) {
 	)
 	queue.EXPECT().Cancel(tripID)
 	metrics.EXPECT().PositionSaved(gomock.Any())
+	updates.EXPECT().PositionSaved(gomock.Cond(func(position domaintrip.Position) bool {
+		return position.ID == 42 && position.TripID == tripID
+	}))
 
-	position, err := positionsave.New(repository, txManager, metrics, clock, queue).Execute(
+	position, err := positionsave.New(repository, txManager, metrics, clock, queue, updates).Execute(
 		context.Background(),
 		positionsave.Input{TripID: tripID, Latitude: 59.93, Longitude: 30.33, RecordedAt: now},
 	)
@@ -55,6 +59,7 @@ func TestExecuteDoesNotCancelQueueAfterRollback(t *testing.T) {
 	metrics := NewMockmetrics(ctrl)
 	clock := NewMockclock(ctrl)
 	queue := NewMockqueue(ctrl)
+	updates := NewMockpositionUpdates(ctrl)
 	now := time.Now().UTC()
 	tripID := uuid.New()
 	clock.EXPECT().Now().Return(now)
@@ -64,7 +69,7 @@ func TestExecuteDoesNotCancelQueueAfterRollback(t *testing.T) {
 	repository.EXPECT().UpdateLastPositionAt(gomock.Any(), tripID, now).Return(nil)
 	repository.EXPECT().InsertPosition(gomock.Any(), gomock.Any()).Return(errors.New("insert failed"))
 
-	_, err := positionsave.New(repository, txManager, metrics, clock, queue).Execute(
+	_, err := positionsave.New(repository, txManager, metrics, clock, queue, updates).Execute(
 		context.Background(),
 		positionsave.Input{TripID: tripID, Latitude: 59.93, Longitude: 30.33, RecordedAt: now},
 	)

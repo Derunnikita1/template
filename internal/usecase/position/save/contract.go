@@ -33,3 +33,7 @@ type (
 		Cancel(tripID uuid.UUID)
 	}
 )
+
+type positionUpdates interface {
+	PositionSaved(position domaintrip.Position)
+}

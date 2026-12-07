@@ -218,3 +218,39 @@ func (mr *MockqueueMockRecorder) Cancel(tripID any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Cancel", reflect.TypeOf((*Mockqueue)(nil).Cancel), tripID)
 }
+
+// MockpositionUpdates is a mock of positionUpdates interface.
+type MockpositionUpdates struct {
+	ctrl     *gomock.Controller
+	recorder *MockpositionUpdatesMockRecorder
+	isgomock struct{}
+}
+
+// MockpositionUpdatesMockRecorder is the mock recorder for MockpositionUpdates.
+type MockpositionUpdatesMockRecorder struct {
+	mock *MockpositionUpdates
+}
+
+// NewMockpositionUpdates creates a new mock instance.
+func NewMockpositionUpdates(ctrl *gomock.Controller) *MockpositionUpdates {
+	mock := &MockpositionUpdates{ctrl: ctrl}
+	mock.recorder = &MockpositionUpdatesMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockpositionUpdates) EXPECT() *MockpositionUpdatesMockRecorder {
+	return m.recorder
+}
+
+// PositionSaved mocks base method.
+func (m *MockpositionUpdates) PositionSaved(position trip.Position) {
+	m.ctrl.T.Helper()
+	m.ctrl.Call(m, "PositionSaved", position)
+}
+
+// PositionSaved indicates an expected call of PositionSaved.
+func (mr *MockpositionUpdatesMockRecorder) PositionSaved(position any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PositionSaved", reflect.TypeOf((*MockpositionUpdates)(nil).PositionSaved), position)
+}
