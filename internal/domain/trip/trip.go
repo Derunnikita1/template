@@ -1,6 +1,7 @@
 package trip
 
 import (
+	"math"
 	"time"
 
 	"github.com/google/uuid"
@@ -100,7 +101,7 @@ func (t *Trip) Finish(at time.Time) error {
 }
 
 func validateCoordinate(field string, value, minValue, maxValue float64) error {
-	if value < minValue || value > maxValue {
+	if math.IsNaN(value) || value < minValue || value > maxValue {
 		return ValidationError{Field: field, Reason: "is outside the allowed range"}
 	}
 

@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -31,12 +32,19 @@ type Config struct {
 	PositionStaleAfter      time.Duration
 	PositionWorkers         int
 	PositionQueueSize       int
-	PushHTTPURL             string
+	PushGRPCAddr            string
+	GRPCAddr                string
+	BrokerBrokers           []string
+	BrokerTimeout           time.Duration
+	TripEventsTopic         string
+	TripCommandsTopic       string
+	TripCommandsDLQTopic    string
+	ConsumerGroup           string
 	PushRequestTimeout      time.Duration
 }
 
 func Load() (Config, error) {
-	loaders := []func(*Config) error{loadHTTP, loadDatabase, loadTelemetry, loadPositions}
+	loaders := []func(*Config) error{loadHTTP, loadDatabase, loadTelemetry, loadPositions, loadMessaging}
 	var cfg Config
 	for _, load := range loaders {
 		if err := load(&cfg); err != nil {
@@ -60,7 +68,7 @@ func loadPositions(cfg *Config) error {
 	if cfg.PositionQueueSize, err = optionalInt("POSITION_QUEUE_SIZE", 100); err != nil {
 		return err
 	}
-	if cfg.PushHTTPURL, err = required("PUSH_HTTP_URL"); err != nil {
+	if cfg.PushGRPCAddr, err = required("PUSH_GRPC_ADDR"); err != nil {
 		return err
 	}
 	if cfg.PushRequestTimeout, err = optionalDuration("PUSH_REQUEST_TIMEOUT", time.Second); err != nil {
@@ -211,4 +219,32 @@ func optionalInt(name string, defaultValue int) (int, error) {
 		return 0, fmt.Errorf("%s must be greater than zero", name)
 	}
 	return number, nil
+}
+
+func loadMessaging(cfg *Config) error {
+	brokers, err := required("BROKER_BROKERS")
+	if err != nil {
+		return err
+	}
+	for broker := range strings.SplitSeq(brokers, ",") {
+		broker = strings.TrimSpace(broker)
+		if broker == "" {
+			return fmt.Errorf("BROKER_BROKERS contains an empty address")
+		}
+		cfg.BrokerBrokers = append(cfg.BrokerBrokers, broker)
+	}
+	cfg.GRPCAddr = defaultEnv("GRPC_ADDR", ":9091")
+	cfg.TripEventsTopic = defaultEnv("TRIP_EVENTS_TOPIC", "trip.events.v1")
+	cfg.TripCommandsTopic = defaultEnv("TRIP_COMMANDS_TOPIC", "trip.commands.v1")
+	cfg.TripCommandsDLQTopic = defaultEnv("TRIP_COMMANDS_DLQ_TOPIC", "trip.commands.v1.dlq")
+	cfg.ConsumerGroup = defaultEnv("CONSUMER_GROUP", "trip-service")
+	cfg.BrokerTimeout, err = optionalDuration("BROKER_TIMEOUT", 3*time.Second)
+	return err
+}
+
+func defaultEnv(key, fallback string) string {
+	if value := os.Getenv(key); value != "" {
+		return value
+	}
+	return fallback
 }

@@ -36,3 +36,7 @@ type (
 		New() uuid.UUID
 	}
 )
+
+type commandRepository interface {
+	ClaimCommand(ctx context.Context, commandID, tripID uuid.UUID) (bool, error)
+}

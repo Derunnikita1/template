@@ -1,51 +1,19 @@
-## Что сделано
+## ЛР4 — gRPC и события
 
-- добавлена миграция `last_position_at`, `trip_positions` и частичного индекса для сканера;
-- добавлены `POST` и `GET /api/v1/trips/{tripId}/positions`;
-- сохранение координаты и обновление поездки выполняются через `TxManager`;
-- `GREATEST` в SQL не позволяет опоздавшей координате уменьшить `last_position_at`;
-- добавлен один сканер с подменяемым тикером, ограниченная FIFO-очередь и фиксированный worker pool;
-- реализованы дедупликация, отмена задачи координатой и неблокирующий `dropped` при заполнении очереди;
-- добавлен HTTP-гейтвей Push Service без ретраев, с отдельным клиентом и таймаутом;
-- добавлены метрики пула, span link и тесты с `-race` и `goleak`.
-
-## Схема
-
-```text
-тикер → сканер PostgreSQL → ограниченная очередь → worker pool → Push Service
-                                  ↑
-                          отмена при координате
-```
+- Добавлены пять gRPC-методов над общими с HTTP сценариями, единый маппинг ошибок, interceptor-ы, health check и reflection.
+- Push Service вызывается по gRPC через одно соединение с таймаутом. Контракт и реализация пула воркеров сохранены.
+- После завершения поездки публикуется `trip.completed`. Ошибка публикации учитывается в логе и метрике, завершённая поездка остаётся в БД.
+- Kafka consumer использует ручной коммит оффсетов, транзакционный inbox и DLQ. Команды одной партиции выполняются по порядку.
+- Добавлены метрики gRPC и Kafka и передача W3C TraceContext через метаданные и заголовки.
 
 ## Проверки
 
-- `golangci-lint run ./...` — `0 issues`;
-- `go test -race -count=2 ./...` — успешно;
-- интеграционные тесты репозитория с `-race` — успешно;
-- миграции применяются до версии 3;
-- маршрут сортируется по `recorded_at`, затем по `id`;
-- Push Service получает `REQUEST_POSITION` каждые `POSITION_CHECK_INTERVAL`;
-- при задержке Push Service очередь заполняется, растёт `dropped`, HTTP API продолжает отвечать.
+- `make generate`, `make lint`, `make test`, `make test-integration` на окружении ЛР4.
+- Через `grpcurl` проверены reflection, health и все пять методов. Проверено совпадение основных данных одной поездки в HTTP и gRPC.
+- Команда с одинаковым `command_id` доставлена дважды, создана одна поездка. Битое сообщение в той же партиции ушло в DLQ, оффсет группы дошёл до конца обработанного диапазона.
+- При отключённом Redpanda запрос завершения получил HTTP 200. После восстановления брокера consumer обработал новую команду.
+- Изменения в `internal/usecase/trip` нужны событиям и идемпотентной команде создания. Перевод самого Push-гейтвея локализован в гейтвее и сборке зависимостей.
 
-## Метрики worker pool под нагрузкой
+## DLQ в Redpanda Console
 
-![Worker pool metrics](screenshots/grafana-worker-pool.png)
-
-Во время проверки использовались 200 устаревших активных поездок, очередь размером 100 и задержка Push Service 5 секунд. После проверки задержка сброшена до нуля.
-
-## EXPLAIN ANALYZE
-
-План получен на таблице с 5202 поездками. Последовательного просмотра таблицы нет, используется `trips_active_position_poll_idx`:
-
-```text
-Sort  (actual time=0.524..0.528 rows=12 loops=1)
-  Sort Key: (COALESCE(last_position_at, started_at)), id
-  ->  Bitmap Heap Scan on trips  (actual time=0.120..0.253 rows=12 loops=1)
-        Recheck Cond: ((COALESCE(last_position_at, started_at) < (now() - '00:01:00'::interval)) AND (status = 'active'::text))
-        ->  Bitmap Index Scan on trips_active_position_poll_idx  (actual time=0.086..0.087 rows=12 loops=1)
-              Index Cond: (COALESCE(last_position_at, started_at) < (now() - '00:01:00'::interval))
-Planning Time: 5.093 ms
-Execution Time: 0.773 ms
-```
-
-Полный вывод сохранён в `docs/explain-analyze.txt`.
+![Битая команда и заголовки DLQ в Redpanda Console](screenshots/redpanda-dlq.jpg)

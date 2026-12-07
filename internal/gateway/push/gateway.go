@@ -1,102 +1,75 @@
 package push
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
-	"io"
-	"net/http"
-	"net/url"
+	"log/slog"
 	"time"
 
 	"github.com/google/uuid"
-	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/trace"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
+
+	pushv1 "github.com/Derunnikita1/template/internal/generated/push/v1"
 )
 
-type Config struct {
-	URL     string
-	Timeout time.Duration
+type metrics interface {
+	RPCClient(ctx context.Context, method, code string, seconds float64)
 }
 
 type Gateway struct {
-	endpoint string
-	client   *http.Client
+	conn    *grpc.ClientConn
+	client  pushv1.PushServiceClient
+	timeout time.Duration
+	metrics metrics
+	tracer  trace.Tracer
+	log     *slog.Logger
 }
 
-type TransportError struct {
-	Err error
-}
-
-func (e TransportError) Error() string {
-	return fmt.Sprintf("push transport: %v", e.Err)
-}
-
-func (e TransportError) Unwrap() error {
-	return e.Err
-}
-
-type StatusError struct {
-	StatusCode int
-}
-
-func (e StatusError) Error() string {
-	return fmt.Sprintf("push returned status %d", e.StatusCode)
-}
-
-func New(config Config) (*Gateway, error) {
-	baseURL, err := url.Parse(config.URL)
+func New(addr string, timeout time.Duration, metrics metrics, tracer trace.Tracer, log *slog.Logger) (*Gateway, error) {
+	// The local course stub exposes plaintext gRPC.
+	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
-		return nil, fmt.Errorf("parse push URL: %w", err)
+		return nil, fmt.Errorf("create push gRPC client: %w", err)
 	}
-	if baseURL.Scheme == "" || baseURL.Host == "" {
-		return nil, fmt.Errorf("parse push URL: absolute URL is required")
-	}
-	endpoint := baseURL.ResolveReference(&url.URL{Path: "/api/v1/push"}).String()
-	transport := http.DefaultTransport.(*http.Transport).Clone()
 	return &Gateway{
-		endpoint: endpoint,
-		client: &http.Client{
-			Timeout:   config.Timeout,
-			Transport: otelhttp.NewTransport(transport),
-		},
+		conn: conn, client: pushv1.NewPushServiceClient(conn), timeout: timeout,
+		metrics: metrics, tracer: tracer, log: log,
 	}, nil
 }
 
 func (g *Gateway) RequestPosition(ctx context.Context, tripID, driverID uuid.UUID) error {
-	payload := struct {
-		RequestID   string            `json:"request_id"`
-		RecipientID uuid.UUID         `json:"recipient_id"`
-		Kind        string            `json:"kind"`
-		Data        map[string]string `json:"data"`
-	}{
-		RequestID:   uuid.NewString(),
-		RecipientID: driverID,
-		Kind:        "REQUEST_POSITION",
-		Data:        map[string]string{"trip_id": tripID.String()},
+	ctx, cancel := context.WithTimeout(ctx, g.timeout)
+	defer cancel()
+	method := pushv1.PushService_SendPush_FullMethodName
+	ctx, span := g.tracer.Start(ctx, method, trace.WithSpanKind(trace.SpanKindClient))
+	defer span.End()
+	carrier := make(propagation.MapCarrier)
+	(propagation.TraceContext{}).Inject(ctx, carrier)
+	for name, value := range carrier {
+		ctx = metadata.AppendToOutgoingContext(ctx, name, value)
 	}
-	body, err := json.Marshal(payload)
-	if err != nil {
-		return fmt.Errorf("marshal push request: %w", err)
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, g.endpoint, bytes.NewReader(body))
-	if err != nil {
-		return fmt.Errorf("create push request: %w", err)
-	}
-	req.Header.Set("Content-Type", "application/json")
 
-	response, err := g.client.Do(req)
+	start := time.Now()
+	_, err := g.client.SendPush(ctx, &pushv1.SendPushRequest{
+		RequestId: uuid.NewString(), RecipientId: driverID.String(),
+		Kind: pushv1.PushKind_PUSH_KIND_REQUEST_POSITION,
+		Data: map[string]string{"trip_id": tripID.String()},
+	})
+	code := status.Code(err).String()
+	g.metrics.RPCClient(ctx, method, code, time.Since(start).Seconds())
 	if err != nil {
-		return TransportError{Err: err}
-	}
-	defer response.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 1<<20))
-	if response.StatusCode != http.StatusAccepted {
-		return StatusError{StatusCode: response.StatusCode}
+		span.RecordError(err)
+		g.log.DebugContext(ctx, "push gRPC call failed", "rpc.grpc.status_code", code)
+		return fmt.Errorf("send push (%s): %w", code, err)
 	}
 	return nil
 }
 
-func (g *Gateway) Close() {
-	g.client.CloseIdleConnections()
+func (g *Gateway) Close() error {
+	return g.conn.Close()
 }
