@@ -33,3 +33,7 @@ type (
 		Now() time.Time
 	}
 )
+
+type eventPublisher interface {
+	TripCompleted(ctx context.Context, trip domaintrip.Trip)
+}

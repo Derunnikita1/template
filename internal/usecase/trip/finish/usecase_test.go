@@ -41,7 +41,9 @@ func TestUseCaseExecuteSuccess(t *testing.T) {
 	).Return(nil)
 	metrics.EXPECT().TripCompleted(gomock.Any())
 
-	useCase := finishuc.New(repository, history, txManager, metrics, clock, finishLogger())
+	publisher := NewMockeventPublisher(controller)
+	publisher.EXPECT().TripCompleted(gomock.Any(), completed)
+	useCase := finishuc.New(repository, history, txManager, metrics, clock, finishLogger(), publisher)
 	got, err := useCase.Execute(context.Background(), id)
 	if err != nil {
 		t.Fatalf("execute: %v", err)
@@ -69,7 +71,8 @@ func TestUseCaseExecuteCompleted(t *testing.T) {
 		domaintrip.Trip{ID: id, Status: domaintrip.StatusCompleted}, nil,
 	)
 
-	useCase := finishuc.New(repository, history, txManager, metrics, clock, finishLogger())
+	publisher := NewMockeventPublisher(controller)
+	useCase := finishuc.New(repository, history, txManager, metrics, clock, finishLogger(), publisher)
 	_, err := useCase.Execute(context.Background(), id)
 	if !errors.Is(err, domaintrip.ErrTripCompleted) {
 		t.Fatalf("error = %v, want trip completed", err)
