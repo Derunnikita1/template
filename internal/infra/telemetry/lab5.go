@@ -12,7 +12,7 @@ type Resilience struct {
 	breaker                   metric.Int64Counter
 	retry, limiter, published metric.Int64Counter
 	pending                   metric.Int64Gauge
-	age                       metric.Float64Gauge
+	age                       metric.Float64Histogram
 }
 
 func NewResilience(m metric.Meter) (*Resilience, error) {
@@ -30,7 +30,7 @@ func NewResilience(m metric.Meter) (*Resilience, error) {
 	if r.pending, err = m.Int64Gauge("tripgo.outbox.pending"); err != nil {
 		return nil, fmt.Errorf("outbox pending metric: %w", err)
 	}
-	if r.age, err = m.Float64Gauge("tripgo.outbox.age", metric.WithUnit("s")); err != nil {
+	if r.age, err = m.Float64Histogram("tripgo.outbox.age", metric.WithUnit("s")); err != nil {
 		return nil, fmt.Errorf("outbox age metric: %w", err)
 	}
 	if r.breaker, err = m.Int64Counter("tripgo.circuit_breaker.transitions"); err != nil {
@@ -44,7 +44,7 @@ func (r *Resilience) Retry(ctx context.Context, operation, outcome string) {
 }
 
 func (r *Resilience) Limit(ctx context.Context, result string) {
-	r.limiter.Add(ctx, 1, metric.WithAttributes(attribute.String("result", result)))
+	r.limiter.Add(ctx, 1, metric.WithAttributes(attribute.String("operation", "push"), attribute.String("result", result)))
 }
 
 func (r *Resilience) OutboxPublished(ctx context.Context, result string) {
