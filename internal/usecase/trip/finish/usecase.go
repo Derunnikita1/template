@@ -51,6 +51,9 @@ func (uc *UseCase) Execute(ctx context.Context, id uuid.UUID) (domaintrip.Trip, 
 		if historyErr := uc.history.InsertStatus(txCtx, found.ID, &fromStatus, domaintrip.StatusCompleted, "trip finished", now); historyErr != nil {
 			return fmt.Errorf("insert trip status: %w", historyErr)
 		}
+		if err := uc.publisher.StoreCompletion(txCtx, found); err != nil {
+			return err
+		}
 		entity = found
 		return nil
 	})

@@ -42,6 +42,7 @@ func TestUseCaseExecuteSuccess(t *testing.T) {
 	metrics.EXPECT().TripCompleted(gomock.Any())
 
 	publisher := NewMockeventPublisher(controller)
+	publisher.EXPECT().StoreCompletion(gomock.Any(), completed).Return(nil)
 	publisher.EXPECT().TripCompleted(gomock.Any(), completed)
 	useCase := finishuc.New(repository, history, txManager, metrics, clock, finishLogger(), publisher)
 	got, err := useCase.Execute(context.Background(), id)

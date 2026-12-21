@@ -45,6 +45,10 @@ func New(addr string, timeout time.Duration, metrics metrics, tracer trace.Trace
 func (g *Gateway) RequestPosition(ctx context.Context, tripID, driverID uuid.UUID) error {
 	ctx, cancel := context.WithTimeout(ctx, g.timeout)
 	defer cancel()
+	return g.send(ctx, positionRequest(tripID, driverID))
+}
+
+func (g *Gateway) send(ctx context.Context, request *pushv1.SendPushRequest, options ...grpc.CallOption) error {
 	method := pushv1.PushService_SendPush_FullMethodName
 	ctx, span := g.tracer.Start(ctx, method, trace.WithSpanKind(trace.SpanKindClient))
 	defer span.End()
@@ -55,11 +59,7 @@ func (g *Gateway) RequestPosition(ctx context.Context, tripID, driverID uuid.UUI
 	}
 
 	start := time.Now()
-	_, err := g.client.SendPush(ctx, &pushv1.SendPushRequest{
-		RequestId: uuid.NewString(), RecipientId: driverID.String(),
-		Kind: pushv1.PushKind_PUSH_KIND_REQUEST_POSITION,
-		Data: map[string]string{"trip_id": tripID.String()},
-	})
+	_, err := g.client.SendPush(ctx, request, options...)
 	code := status.Code(err).String()
 	g.metrics.RPCClient(ctx, method, code, time.Since(start).Seconds())
 	if err != nil {

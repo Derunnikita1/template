@@ -1,10 +1,8 @@
 package kafka
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
-	"log/slog"
 	"time"
 
 	"github.com/google/uuid"
@@ -14,38 +12,6 @@ import (
 )
 
 const completedType = "trip.completed"
-
-type eventMetrics interface {
-	Event(ctx context.Context, eventType, result string)
-}
-
-type recordPublisher interface {
-	Publish(ctx context.Context, record *kgo.Record) error
-}
-
-type Events struct {
-	publisher recordPublisher
-	metrics   eventMetrics
-	topic     string
-	log       *slog.Logger
-}
-
-func NewEvents(publisher recordPublisher, metrics eventMetrics, topic string, log *slog.Logger) *Events {
-	return &Events{publisher: publisher, metrics: metrics, topic: topic, log: log}
-}
-
-func (p *Events) TripCompleted(ctx context.Context, trip domaintrip.Trip) {
-	record, err := completedRecord(p.topic, trip)
-	if err == nil {
-		err = p.publisher.Publish(ctx, record)
-	}
-	if err != nil {
-		p.metrics.Event(ctx, completedType, "error")
-		p.log.ErrorContext(ctx, "trip completion publish failed", "trip_id", trip.ID, "err", err)
-		return
-	}
-	p.metrics.Event(ctx, completedType, "ok")
-}
 
 func completedRecord(topic string, trip domaintrip.Trip) (*kgo.Record, error) {
 	if trip.FinishedAt == nil {

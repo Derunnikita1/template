@@ -32,6 +32,7 @@ import (
 	"github.com/Derunnikita1/template/internal/infra/kafka"
 	"github.com/Derunnikita1/template/internal/infra/postgres"
 	"github.com/Derunnikita1/template/internal/infra/postgres/transaction"
+	"github.com/Derunnikita1/template/internal/infra/resilience"
 	"github.com/Derunnikita1/template/internal/infra/telemetry"
 	triprepository "github.com/Derunnikita1/template/internal/repository/trip"
 	positionlistuc "github.com/Derunnikita1/template/internal/usecase/position/list"
@@ -40,12 +41,14 @@ import (
 	createuc "github.com/Derunnikita1/template/internal/usecase/trip/create"
 	finishuc "github.com/Derunnikita1/template/internal/usecase/trip/finish"
 	getuc "github.com/Derunnikita1/template/internal/usecase/trip/get"
+	"github.com/Derunnikita1/template/internal/worker/outbox"
 	positionworker "github.com/Derunnikita1/template/internal/worker/positions"
 )
 
 const serviceVersion = "4.0.0"
 
 type App struct {
+	outboxWorker    *outbox.Worker
 	positionHub     *watch.Hub
 	grpcServer      *grpc.Server
 	grpcHealth      *health.Server
@@ -115,6 +118,12 @@ func New(ctx context.Context, cfg config.Config) (_ *App, startupErr error) {
 	}
 	telemetryProvider.Metrics.SetActiveTrips(activeTrips)
 
+	resilienceMetrics, err := telemetry.NewResilience(telemetryProvider.Meter.Meter("trip-service/lab5"))
+	if err != nil {
+		return nil, err
+	}
+	policy := resilience.Policy{Attempts: cfg.RetryAttempts, Initial: cfg.BackoffInitial, Max: cfg.BackoffMax, Multiplier: cfg.BackoffMultiplier, Jitter: cfg.BackoffJitter}
+	bucket := resilience.NewBucket(cfg.PushRate, cfg.PushBurst, time.Now)
 	txManager := transaction.NewManager(pool)
 	clock := systemClock{}
 	ids := uuidGenerator{}
@@ -130,7 +139,7 @@ func New(ctx context.Context, cfg config.Config) (_ *App, startupErr error) {
 	}()
 	positionWorkers, err := positionworker.New(
 		repository,
-		pushGateway,
+		pushgateway.WithResilience(pushGateway, policy, bucket, resilienceMetrics),
 		telemetryProvider.Metrics,
 		positionworker.NewSystemTickerFactory(),
 		telemetryProvider.Tracer.Tracer("github.com/Derunnikita1/template/worker/positions"),
@@ -156,7 +165,9 @@ func New(ctx context.Context, cfg config.Config) (_ *App, startupErr error) {
 		}
 	}()
 	hub := watch.NewHub(cfg.PositionStreamBuffer)
-	events := completionEvents{hub: hub, events: kafka.NewEvents(publisher, brokerMetrics, cfg.TripEventsTopic, telemetryProvider.Logger)}
+	publisher.ConfigureRetry(policy, resilienceMetrics.Retry)
+	outboxWorker := outbox.New(pool, publisher, resilienceMetrics, outbox.Config{Topic: cfg.TripEventsTopic, Timeout: cfg.BrokerTimeout + cfg.DatabaseQueryTimeout, Interval: cfg.OutboxPoll, Batch: cfg.OutboxBatch, Policy: policy}, telemetryProvider.Logger)
+	events := completionEvents{hub: hub, events: kafka.NewOutbox(pool)}
 	createUseCase := createuc.New(repository, repository, txManager, telemetryProvider.Metrics, clock, ids, telemetryProvider.Logger)
 	getUseCase := getuc.New(repository)
 	finishUseCase := finishuc.New(repository, repository, txManager, telemetryProvider.Metrics, clock, telemetryProvider.Logger, events)
@@ -187,8 +198,9 @@ func New(ctx context.Context, cfg config.Config) (_ *App, startupErr error) {
 	}, telemetryProvider, brokerMetrics)
 
 	return &App{
-		positionHub: hub,
-		grpcServer:  grpcServer, grpcHealth: grpcHealth, grpcAddr: cfg.GRPCAddr,
+		outboxWorker: outboxWorker,
+		positionHub:  hub,
+		grpcServer:   grpcServer, grpcHealth: grpcHealth, grpcAddr: cfg.GRPCAddr,
 		consumer: consumer, publisher: publisher,
 		server: &http.Server{
 			Addr:              cfg.HTTPAddr,
@@ -218,6 +230,8 @@ func (a *App) Run(ctx context.Context) error {
 		a.consumer.Run(consumerCtx, workCtx)
 	}()
 
+	outboxDone := make(chan struct{})
+	go func() { defer close(outboxDone); a.outboxWorker.Run(consumerCtx) }()
 	runErr := a.serve(ctx)
 
 	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), a.shutdownTimeout)
@@ -236,6 +250,7 @@ func (a *App) Run(ctx context.Context) error {
 	a.positionWorkers.StopScanner()
 	workersErr := a.positionWorkers.Shutdown(shutdownCtx)
 	<-consumerDone
+	<-outboxDone
 	pushErr := a.pushGateway.Close()
 	a.publisher.Close()
 	a.pool.Close()

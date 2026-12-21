@@ -10,42 +10,45 @@ import (
 )
 
 type Config struct {
-	HTTPAddr                string
-	HTTPReadTimeout         time.Duration
-	HTTPReadHeaderTimeout   time.Duration
-	HTTPWriteTimeout        time.Duration
-	HTTPIdleTimeout         time.Duration
-	LogLevel                slog.Level
-	ShutdownTimeout         time.Duration
-	DatabaseURL             string
-	DatabaseMaxConns        int32
-	DatabaseMinConns        int32
-	DatabaseMaxConnLifetime time.Duration
-	DatabaseConnectTimeout  time.Duration
-	DatabaseQueryTimeout    time.Duration
-	OTelServiceName         string
-	OTelExporterEndpoint    string
-	OTelExporterProtocol    string
-	OTelResourceAttributes  string
-	OTelTracesSampler       string
-	PositionCheckInterval   time.Duration
-	PositionStaleAfter      time.Duration
-	PositionWorkers         int
-	PositionQueueSize       int
-	PushGRPCAddr            string
-	GRPCAddr                string
-	PositionStreamBuffer    int
-	BrokerBrokers           []string
-	BrokerTimeout           time.Duration
-	TripEventsTopic         string
-	TripCommandsTopic       string
-	TripCommandsDLQTopic    string
-	ConsumerGroup           string
-	PushRequestTimeout      time.Duration
+	RetryAttempts, PushBurst, OutboxBatch      int
+	BackoffInitial, BackoffMax, OutboxPoll     time.Duration
+	BackoffMultiplier, BackoffJitter, PushRate float64
+	HTTPAddr                                   string
+	HTTPReadTimeout                            time.Duration
+	HTTPReadHeaderTimeout                      time.Duration
+	HTTPWriteTimeout                           time.Duration
+	HTTPIdleTimeout                            time.Duration
+	LogLevel                                   slog.Level
+	ShutdownTimeout                            time.Duration
+	DatabaseURL                                string
+	DatabaseMaxConns                           int32
+	DatabaseMinConns                           int32
+	DatabaseMaxConnLifetime                    time.Duration
+	DatabaseConnectTimeout                     time.Duration
+	DatabaseQueryTimeout                       time.Duration
+	OTelServiceName                            string
+	OTelExporterEndpoint                       string
+	OTelExporterProtocol                       string
+	OTelResourceAttributes                     string
+	OTelTracesSampler                          string
+	PositionCheckInterval                      time.Duration
+	PositionStaleAfter                         time.Duration
+	PositionWorkers                            int
+	PositionQueueSize                          int
+	PushGRPCAddr                               string
+	GRPCAddr                                   string
+	PositionStreamBuffer                       int
+	BrokerBrokers                              []string
+	BrokerTimeout                              time.Duration
+	TripEventsTopic                            string
+	TripCommandsTopic                          string
+	TripCommandsDLQTopic                       string
+	ConsumerGroup                              string
+	PushRequestTimeout                         time.Duration
 }
 
 func Load() (Config, error) {
-	loaders := []func(*Config) error{loadHTTP, loadDatabase, loadTelemetry, loadPositions, loadMessaging}
+	loaders := []func(*Config) error{loadHTTP, loadDatabase, loadTelemetry, loadPositions, loadMessaging, loadResilience}
 	var cfg Config
 	for _, load := range loaders {
 		if err := load(&cfg); err != nil {

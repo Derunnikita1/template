@@ -246,6 +246,20 @@ func (m *MockeventPublisher) EXPECT() *MockeventPublisherMockRecorder {
 	return m.recorder
 }
 
+// StoreCompletion mocks base method.
+func (m *MockeventPublisher) StoreCompletion(ctx context.Context, arg1 trip.Trip) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "StoreCompletion", ctx, arg1)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// StoreCompletion indicates an expected call of StoreCompletion.
+func (mr *MockeventPublisherMockRecorder) StoreCompletion(ctx, arg1 any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "StoreCompletion", reflect.TypeOf((*MockeventPublisher)(nil).StoreCompletion), ctx, arg1)
+}
+
 // TripCompleted mocks base method.
 func (m *MockeventPublisher) TripCompleted(ctx context.Context, arg1 trip.Trip) {
 	m.ctrl.T.Helper()
