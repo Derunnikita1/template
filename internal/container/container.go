@@ -124,6 +124,9 @@ func New(ctx context.Context, cfg config.Config) (_ *App, startupErr error) {
 	}
 	policy := resilience.Policy{Attempts: cfg.RetryAttempts, Initial: cfg.BackoffInitial, Max: cfg.BackoffMax, Multiplier: cfg.BackoffMultiplier, Jitter: cfg.BackoffJitter}
 	bucket := resilience.NewBucket(cfg.PushRate, cfg.PushBurst, time.Now)
+	breaker := resilience.NewBreaker(resilience.BreakerConfig{
+		Failures: cfg.BreakerFailures, Successes: cfg.BreakerSuccesses, Cooldown: cfg.BreakerCooldown,
+	}, time.Now, resilienceMetrics.BreakerTransition)
 	txManager := transaction.NewManager(pool)
 	clock := systemClock{}
 	ids := uuidGenerator{}
@@ -139,7 +142,7 @@ func New(ctx context.Context, cfg config.Config) (_ *App, startupErr error) {
 	}()
 	positionWorkers, err := positionworker.New(
 		repository,
-		pushgateway.WithResilience(pushGateway, policy, bucket, resilienceMetrics),
+		pushgateway.WithResilience(pushGateway, policy, bucket, breaker, resilienceMetrics),
 		telemetryProvider.Metrics,
 		positionworker.NewSystemTickerFactory(),
 		telemetryProvider.Tracer.Tracer("github.com/Derunnikita1/template/worker/positions"),

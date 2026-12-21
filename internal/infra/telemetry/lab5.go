@@ -9,6 +9,7 @@ import (
 )
 
 type Resilience struct {
+	breaker                   metric.Int64Counter
 	retry, limiter, published metric.Int64Counter
 	pending                   metric.Int64Gauge
 	age                       metric.Float64Gauge
@@ -32,6 +33,9 @@ func NewResilience(m metric.Meter) (*Resilience, error) {
 	if r.age, err = m.Float64Gauge("tripgo.outbox.age", metric.WithUnit("s")); err != nil {
 		return nil, fmt.Errorf("outbox age metric: %w", err)
 	}
+	if r.breaker, err = m.Int64Counter("tripgo.circuit_breaker.transitions"); err != nil {
+		return nil, fmt.Errorf("circuit breaker metric: %w", err)
+	}
 	return r, nil
 }
 
@@ -50,4 +54,8 @@ func (r *Resilience) OutboxPublished(ctx context.Context, result string) {
 func (r *Resilience) OutboxPending(ctx context.Context, count int64, age float64) {
 	r.pending.Record(ctx, count)
 	r.age.Record(ctx, age)
+}
+
+func (r *Resilience) BreakerTransition(ctx context.Context, from, to string) {
+	r.breaker.Add(ctx, 1, metric.WithAttributes(attribute.String("from", from), attribute.String("to", to)))
 }

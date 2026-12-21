@@ -10,6 +10,8 @@ import (
 )
 
 type Config struct {
+	BreakerFailures, BreakerSuccesses          int
+	BreakerCooldown                            time.Duration
 	RetryAttempts, PushBurst, OutboxBatch      int
 	BackoffInitial, BackoffMax, OutboxPoll     time.Duration
 	BackoffMultiplier, BackoffJitter, PushRate float64

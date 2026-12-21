@@ -43,6 +43,18 @@ func loadResilience(cfg *Config) error {
 		return err
 	}
 	cfg.OutboxPoll, err = optionalDuration("OUTBOX_POLL_INTERVAL", time.Second)
+	if err != nil {
+		return err
+	}
+	cfg.BreakerFailures, err = optionalInt("PUSH_BREAKER_FAILURES", 5)
+	if err != nil {
+		return err
+	}
+	cfg.BreakerSuccesses, err = optionalInt("PUSH_BREAKER_SUCCESSES", 2)
+	if err != nil {
+		return err
+	}
+	cfg.BreakerCooldown, err = optionalDuration("PUSH_BREAKER_COOLDOWN", 5*time.Second)
 	return err
 }
 

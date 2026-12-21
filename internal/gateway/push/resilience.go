@@ -27,11 +27,12 @@ type Resilient struct {
 	gateway *Gateway
 	policy  resilience.Policy
 	bucket  *resilience.Bucket
+	breaker *resilience.Breaker
 	metrics resilienceMetrics
 }
 
-func WithResilience(g *Gateway, p resilience.Policy, b *resilience.Bucket, m resilienceMetrics) *Resilient {
-	return &Resilient{gateway: g, policy: p, bucket: b, metrics: m}
+func WithResilience(g *Gateway, p resilience.Policy, b *resilience.Bucket, breaker *resilience.Breaker, m resilienceMetrics) *Resilient {
+	return &Resilient{gateway: g, policy: p, bucket: b, breaker: breaker, metrics: m}
 }
 
 func (g *Resilient) RequestPosition(ctx context.Context, tripID, driverID uuid.UUID) error {
@@ -43,6 +44,12 @@ func (g *Resilient) RequestPosition(ctx context.Context, tripID, driverID uuid.U
 		return pushRetry(err, metadata.Join(header, trailer), time.Now())
 	}, g.metrics.Retry, func(ctx context.Context) error {
 		header, trailer = nil, nil
+		complete, admitted := g.breaker.Acquire(ctx)
+		if !admitted {
+			return fmt.Errorf("push circuit breaker is open or probing")
+		}
+		outcome := resilience.Ignored
+		defer func() { complete(outcome) }()
 		if !g.bucket.Allow() {
 			g.metrics.Limit(ctx, "throttled")
 			return fmt.Errorf("local push rate limit exceeded")
@@ -50,7 +57,13 @@ func (g *Resilient) RequestPosition(ctx context.Context, tripID, driverID uuid.U
 		g.metrics.Limit(ctx, "allowed")
 		attempt, stop := context.WithTimeout(ctx, g.gateway.timeout/time.Duration(g.policy.Attempts))
 		defer stop()
-		return g.gateway.send(attempt, req, grpc.Header(&header), grpc.Trailer(&trailer))
+		err := g.gateway.send(attempt, req, grpc.Header(&header), grpc.Trailer(&trailer))
+		if err == nil {
+			outcome = resilience.Succeeded
+		} else if retry, _ := pushRetry(err, metadata.Join(header, trailer), time.Now()); ctx.Err() == nil && retry {
+			outcome = resilience.Failed
+		}
+		return err
 	})
 }
 
