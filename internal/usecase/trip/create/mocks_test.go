@@ -244,3 +244,42 @@ func (mr *MockidGeneratorMockRecorder) New() *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "New", reflect.TypeOf((*MockidGenerator)(nil).New))
 }
+
+// MockcommandRepository is a mock of commandRepository interface.
+type MockcommandRepository struct {
+	ctrl     *gomock.Controller
+	recorder *MockcommandRepositoryMockRecorder
+	isgomock struct{}
+}
+
+// MockcommandRepositoryMockRecorder is the mock recorder for MockcommandRepository.
+type MockcommandRepositoryMockRecorder struct {
+	mock *MockcommandRepository
+}
+
+// NewMockcommandRepository creates a new mock instance.
+func NewMockcommandRepository(ctrl *gomock.Controller) *MockcommandRepository {
+	mock := &MockcommandRepository{ctrl: ctrl}
+	mock.recorder = &MockcommandRepositoryMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockcommandRepository) EXPECT() *MockcommandRepositoryMockRecorder {
+	return m.recorder
+}
+
+// ClaimCommand mocks base method.
+func (m *MockcommandRepository) ClaimCommand(ctx context.Context, commandID, tripID uuid.UUID) (bool, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ClaimCommand", ctx, commandID, tripID)
+	ret0, _ := ret[0].(bool)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ClaimCommand indicates an expected call of ClaimCommand.
+func (mr *MockcommandRepositoryMockRecorder) ClaimCommand(ctx, commandID, tripID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ClaimCommand", reflect.TypeOf((*MockcommandRepository)(nil).ClaimCommand), ctx, commandID, tripID)
+}

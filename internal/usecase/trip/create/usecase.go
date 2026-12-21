@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -46,9 +47,22 @@ func New(
 }
 
 func (uc *UseCase) Execute(ctx context.Context, input Input) (domaintrip.Trip, error) {
-	now := uc.clock.Now()
-	entity, err := domaintrip.New(domaintrip.NewTrip{
-		ID:             uc.ids.New(),
+	entity, err := newTrip(input, uc.ids.New(), uc.clock.Now())
+	if err != nil {
+		return domaintrip.Trip{}, err
+	}
+	if err := uc.tx.Do(ctx, func(txCtx context.Context) error {
+		return uc.persist(txCtx, entity)
+	}); err != nil {
+		return domaintrip.Trip{}, err
+	}
+	uc.created(ctx, entity)
+	return entity, nil
+}
+
+func newTrip(input Input, id uuid.UUID, now time.Time) (domaintrip.Trip, error) {
+	return domaintrip.New(domaintrip.NewTrip{
+		ID:             id,
 		UserID:         input.UserID,
 		DriverID:       input.DriverID,
 		StartLatitude:  input.StartLatitude,
@@ -58,25 +72,19 @@ func (uc *UseCase) Execute(ctx context.Context, input Input) (domaintrip.Trip, e
 		Price:          input.Price,
 		Now:            now,
 	})
-	if err != nil {
-		return domaintrip.Trip{}, err
-	}
+}
 
-	err = uc.tx.Do(ctx, func(txCtx context.Context) error {
-		if createErr := uc.trips.Create(txCtx, entity); createErr != nil {
-			return fmt.Errorf("create trip: %w", createErr)
-		}
-		if historyErr := uc.history.InsertStatus(txCtx, entity.ID, nil, domaintrip.StatusActive, "trip created", now); historyErr != nil {
-			return fmt.Errorf("insert trip status: %w", historyErr)
-		}
-		return nil
-	})
-	if err != nil {
-		return domaintrip.Trip{}, err
+func (uc *UseCase) persist(ctx context.Context, entity domaintrip.Trip) error {
+	if err := uc.trips.Create(ctx, entity); err != nil {
+		return fmt.Errorf("create trip: %w", err)
 	}
+	if err := uc.history.InsertStatus(ctx, entity.ID, nil, domaintrip.StatusActive, "trip created", entity.StartedAt); err != nil {
+		return fmt.Errorf("insert trip status: %w", err)
+	}
+	return nil
+}
 
+func (uc *UseCase) created(ctx context.Context, entity domaintrip.Trip) {
 	uc.metrics.TripCreated(ctx)
 	uc.log.InfoContext(ctx, "trip created", "trip_id", entity.ID.String())
-
-	return entity, nil
 }

@@ -48,6 +48,8 @@ linters:
               desc: domain cannot build SQL
             - pkg: go.opentelemetry.io/otel
               desc: domain cannot depend on telemetry
+            - pkg: github.com/Derunnikita1/template/internal/generated
+              desc: domain cannot depend on generated transport types
         usecase:
           files:
             - "**/internal/usecase/**"
@@ -60,9 +62,12 @@ linters:
               desc: usecase uses interfaces instead of database driver
             - pkg: github.com/Masterminds/squirrel
               desc: usecase cannot build SQL
+            - pkg: github.com/Derunnikita1/template/internal/generated
+              desc: usecase cannot depend on generated transport types
         transport:
           files:
             - "**/internal/http/**"
+            - "**/internal/grpc/**"
           deny:
             - pkg: github.com/Derunnikita1/template/internal/repository
               desc: transport cannot depend on repositories

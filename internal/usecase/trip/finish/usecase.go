@@ -11,12 +11,13 @@ import (
 )
 
 type UseCase struct {
-	trips   tripRepository
-	history statusHistoryRepository
-	tx      txManager
-	metrics metrics
-	clock   clock
-	log     *slog.Logger
+	trips     tripRepository
+	history   statusHistoryRepository
+	tx        txManager
+	metrics   metrics
+	clock     clock
+	log       *slog.Logger
+	publisher eventPublisher
 }
 
 func New(
@@ -26,8 +27,9 @@ func New(
 	metrics metrics,
 	clock clock,
 	log *slog.Logger,
+	publisher eventPublisher,
 ) *UseCase {
-	return &UseCase{trips: trips, history: history, tx: tx, metrics: metrics, clock: clock, log: log}
+	return &UseCase{trips: trips, history: history, tx: tx, metrics: metrics, clock: clock, log: log, publisher: publisher}
 }
 
 func (uc *UseCase) Execute(ctx context.Context, id uuid.UUID) (domaintrip.Trip, error) {
@@ -49,6 +51,9 @@ func (uc *UseCase) Execute(ctx context.Context, id uuid.UUID) (domaintrip.Trip, 
 		if historyErr := uc.history.InsertStatus(txCtx, found.ID, &fromStatus, domaintrip.StatusCompleted, "trip finished", now); historyErr != nil {
 			return fmt.Errorf("insert trip status: %w", historyErr)
 		}
+		if err := uc.publisher.StoreCompletion(txCtx, found); err != nil {
+			return err
+		}
 		entity = found
 		return nil
 	})
@@ -59,5 +64,6 @@ func (uc *UseCase) Execute(ctx context.Context, id uuid.UUID) (domaintrip.Trip, 
 	uc.metrics.TripCompleted(ctx)
 	uc.log.InfoContext(ctx, "trip completed", "trip_id", entity.ID.String())
 
+	uc.publisher.TripCompleted(ctx, entity)
 	return entity, nil
 }

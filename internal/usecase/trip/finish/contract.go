@@ -33,3 +33,8 @@ type (
 		Now() time.Time
 	}
 )
+
+type eventPublisher interface {
+	StoreCompletion(ctx context.Context, trip domaintrip.Trip) error
+	TripCompleted(ctx context.Context, trip domaintrip.Trip)
+}
